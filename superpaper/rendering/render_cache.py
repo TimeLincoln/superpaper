@@ -183,7 +183,8 @@ def _read_signature(image: Path) -> str | None:
 
 def _encode(image: Image.Image, image_format: str) -> bytes:
     buffer = io.BytesIO()
-    image.save(buffer, format=image_format, quality=95)  # the quality applies to JPEG only
+    # The quality applies to JPEG only; PNG is written uncompressed (compress_level only applies to PNG).
+    image.save(buffer, format=image_format, quality=95, compress_level=0)
     return buffer.getvalue()
 
 
