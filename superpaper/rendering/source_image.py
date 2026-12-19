@@ -103,7 +103,11 @@ def _is_too_large(source: Image.Image) -> bool:
 def _upright_rgb(source: Image.Image) -> Image.Image:
     # exif_transpose copies the image even when there is nothing to turn.
     needs_turning = source.getexif().get(_ORIENTATION_TAG, 1) not in (0, 1)
-    upright = ImageOps.exif_transpose(source) if needs_turning else source
+    if needs_turning:
+        upright = ImageOps.exif_transpose(source)
+    else:
+        source.load()  # callers close the file; exif_transpose would have read it too
+        upright = source
     return upright if upright.mode == "RGB" else upright.convert("RGB")
 
 
