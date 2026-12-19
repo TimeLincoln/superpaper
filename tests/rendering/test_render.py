@@ -232,3 +232,32 @@ def test_transforming_only_a_display_area_matches_transforming_the_whole_canvas(
         )
         difference = numpy.abs(numpy.asarray(whole.crop((left, top, right, bottom)), int) - numpy.asarray(part, int))
         assert difference.max() <= 1
+
+
+def test_a_small_image_is_centered_on_its_most_common_edge_color():
+    image = Image.new("RGB", (100, 60), (10, 20, 30))
+    image.paste((200, 0, 0), (30, 20, 70, 40))
+
+    result = render.resize_to_fill(image, (300, 200), center_small=True)
+
+    assert result.size == (300, 200)
+    assert result.getpixel((0, 0)) == (10, 20, 30)
+    assert result.getpixel((150, 100)) == (200, 0, 0)
+    assert result.crop((100, 70, 200, 130)).tobytes() == image.tobytes()
+
+
+def test_small_images_are_scaled_up_unless_centering_is_on():
+    image = Image.new("RGB", (100, 60), (10, 20, 30))
+
+    assert render.resize_to_fill(image, (300, 180)).getpixel((0, 0)) == (10, 20, 30)
+    assert render.resize_to_fill(image, (300, 180)).size == (300, 180)
+    assert render.resize_to_fill(image, (50, 30), center_small=True).size == (50, 30)  # larger: still fills
+
+
+def test_zoom_overrides_centering():
+    image = Image.new("RGB", (100, 60), (10, 20, 30))
+    image.paste((200, 0, 0), (30, 20, 70, 40))
+
+    zoomed = render.resize_to_fill(image, (300, 180), zoom=2.0, center_small=True)
+
+    assert zoomed.tobytes() == render.resize_to_fill(image, (300, 180), zoom=2.0).tobytes()

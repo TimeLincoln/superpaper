@@ -40,6 +40,7 @@ def show(
     set_command: str,
     profile_id: ProfileId | None = None,
     running: str | None = None,
+    center_small: bool = False,
 ) -> str | None:
     """Render ``files`` with ``profile``'s settings for ``layout``, keep the render
     in the cache and hand it to the desktop. Returns what went wrong, which is also
@@ -47,12 +48,13 @@ def show(
 
     The render is kept as the saved profile ``profile_id``'s, or without one as a draft.
     ``set_command`` is the user's own wallpaper setter command, if any; ``running`` names
-    the running profile, whose KDE activity gets the wallpaper.
+    the running profile, whose KDE activity gets the wallpaper. ``center_small`` centres
+    images smaller than the displays instead of scaling them up.
     """
     if not files:
         return _skipped(f"'{profile.name}' has no images to show.")
     try:
-        image = _render(profile, files, layout)
+        image = _render(profile, files, layout, center_small)
     except SourceImageError as error:
         return _skipped(str(error))
     if image is None:
@@ -64,7 +66,7 @@ def show(
             else render_cache.slot(paths.cache, profile_id.value)
         )
         output = render_cache.save(
-            slot, image, extension=desktop.render_extension(), signature=render_signature(layout, files)
+            slot, image, extension=desktop.render_extension(), signature=render_signature(layout, files, center_small)
         )
     except OSError as error:
         return _skipped(f"The wallpaper could not be saved: {error}")
@@ -81,19 +83,19 @@ def _skipped(problem: str) -> str:
     return problem
 
 
-def _render(profile: Profile, files: Sequence[str], layout: Layout) -> Image.Image | None:
+def _render(profile: Profile, files: Sequence[str], layout: Layout, center_small: bool) -> Image.Image | None:
     """Compose ``profile``'s desktop image from ``files``; None if they don't fit its span
     mode and the displays."""
     resolutions = layout.resolutions()
     if profile.spanmode == "multi":
         if len(files) != len(resolutions):
             return None
-        return render.multi(files, layout, zoom=profile.zoom, pan=profile.pan)
+        return render.multi(files, layout, zoom=profile.zoom, pan=profile.pan, center_small=center_small)
     corrections = profile.display_corrections(resolutions)
     if profile.spanmode == "single" and not corrections.ppimode:
         if len(files) != 1:
             return None
-        return render.simple(files[0], layout, zoom=profile.zoom, pan=profile.pan)
+        return render.simple(files[0], layout, zoom=profile.zoom, pan=profile.pan, center_small=center_small)
     # Advanced spanning, or a single image with legacy corrections (offsets=, ppi=, ...).
     if len(files) != (len(profile.spangroups) if profile.spangroups else 1):
         return None
@@ -106,6 +108,7 @@ def _render(profile: Profile, files: Sequence[str], layout: Layout) -> Image.Ima
         perspective=perspective,
         zoom=profile.zoom,
         pan=profile.pan,
+        center_small=center_small,
     )
 
 
@@ -141,12 +144,24 @@ def set_wallpaper(
     return result
 
 
-def render_signature(layout: Layout, files: Sequence[str]) -> str:
-    """What a render is made from: the display layout and the images, as a stable digest."""
-    return hashlib.sha256(repr((layout, list(files))).encode()).hexdigest()
+def render_signature(layout: Layout, files: Sequence[str], center_small: bool = False) -> str:
+    """What a render is made from: the display layout and the images, as a stable digest.
+
+    Centring small images changes the render, so it is part of the digest when it is on.
+    """
+    made_from = (layout, list(files), "center_small") if center_small else (layout, list(files))
+    return hashlib.sha256(repr(made_from).encode()).hexdigest()
 
 
-def show_again(stored: StoredProfile, paths: AppPaths, *, desktop: Desktop, layout: Layout, set_command: str) -> bool:
+def show_again(
+    stored: StoredProfile,
+    paths: AppPaths,
+    *,
+    desktop: Desktop,
+    layout: Layout,
+    set_command: str,
+    center_small: bool = False,
+) -> bool:
     """Show the last wallpaper of the profile ``stored`` again at startup, without rendering
     anything. Returns False unless that render was made for ``layout`` and the profile's
     current images, so that it can be rendered; drafts shown since are ignored.
@@ -156,7 +171,7 @@ def show_again(stored: StoredProfile, paths: AppPaths, *, desktop: Desktop, layo
         logger.info("Profile '%s' has no earlier render to show.", stored.profile.name)
         return False
     current = stored.selection.current()
-    if not current or rendered.signature != render_signature(layout, current):
+    if not current or rendered.signature != render_signature(layout, current, center_small):
         logger.info("The last render of profile '%s' is not for its current images and displays.", stored.profile.name)
         return False
     image = str(rendered.image)

@@ -84,6 +84,7 @@ class Superpaper:
             on_skipped=self._report_skipped,
             on_running_change=self._report_running_change,
             set_command=lambda: self.settings.set_command,
+            center_small=lambda: self.settings.center_small_img,
         )
         self.store = ProfileStore(paths, windows_names=desktop.strict_profile_names())
         self._load_profiles()

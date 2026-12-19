@@ -31,18 +31,20 @@ class SettingsPanel(wx.Panel):
         self._get_settings = get_settings
         self._save_settings = save_settings
         self.sizer_main = wx.BoxSizer(wx.VERTICAL)
-        self.sizer_grid_settings = wx.GridSizer(6, 2, 5, 5)
+        self.sizer_grid_settings = wx.GridSizer(7, 2, 5, 5)
         self.sizer_buttons = wx.BoxSizer(wx.HORIZONTAL)
         pnl = self
         st_logging = wx.StaticText(pnl, -1, "Logging")
         st_usehotkeys = wx.StaticText(pnl, -1, "Use hotkeys")
         st_warn_large = wx.StaticText(pnl, -1, "Large image warning")
+        st_center_small = wx.StaticText(pnl, -1, "Center small images")
         st_hk_next = wx.StaticText(pnl, -1, "Hotkey: Next wallpaper")
         st_hk_pause = wx.StaticText(pnl, -1, "Hotkey: Pause slideshow")
         st_setcmd = wx.StaticText(pnl, -1, "Custom command")
         self.cb_logging = wx.CheckBox(pnl, -1, "")
         self.cb_usehotkeys = wx.CheckBox(pnl, -1, "")
         self.cb_warn_large = wx.CheckBox(pnl, -1, "")
+        self.cb_center_small = wx.CheckBox(pnl, -1, "")
         self.tc_hk_next = wx.TextCtrl(pnl, -1, size=wx.Size(200, -1))
         self.tc_hk_pause = wx.TextCtrl(pnl, -1, size=wx.Size(200, -1))
         self.tc_setcmd = wx.TextCtrl(pnl, -1, size=wx.Size(200, -1))
@@ -55,6 +57,8 @@ class SettingsPanel(wx.Panel):
                 (self.cb_usehotkeys, 0, wx.ALIGN_LEFT),
                 (st_warn_large, 0, wx.ALIGN_RIGHT),
                 (self.cb_warn_large, 0, wx.ALIGN_LEFT),
+                (st_center_small, 0, wx.ALIGN_RIGHT),
+                (self.cb_center_small, 0, wx.ALIGN_LEFT),
                 (st_hk_next, 0, wx.ALIGN_RIGHT),
                 (self.tc_hk_next, 0, wx.ALIGN_LEFT),
                 (st_hk_pause, 0, wx.ALIGN_RIGHT),
@@ -67,6 +71,7 @@ class SettingsPanel(wx.Panel):
         self.cb_logging.SetValue(g_settings.logging)
         self.cb_usehotkeys.SetValue(g_settings.use_hotkeys)
         self.cb_warn_large.SetValue(g_settings.warn_large_img)
+        self.cb_center_small.SetValue(g_settings.center_small_img)
         self.tc_hk_next.ChangeValue(format_hotkey(g_settings.hk_binding_next))
         self.tc_hk_pause.ChangeValue(format_hotkey(g_settings.hk_binding_pause))
         self.tc_setcmd.ChangeValue(g_settings.set_command)
@@ -90,6 +95,7 @@ class SettingsPanel(wx.Panel):
                 logging=self.cb_logging.GetValue(),
                 use_hotkeys=self.cb_usehotkeys.GetValue(),
                 warn_large_img=self.cb_warn_large.GetValue(),
+                center_small_img=self.cb_center_small.GetValue(),
                 hk_binding_next=parse_hotkey(self.tc_hk_next.GetLineText(0)),
                 hk_binding_pause=parse_hotkey(self.tc_hk_pause.GetLineText(0)),
                 set_command=self.tc_setcmd.GetLineText(0).strip(),

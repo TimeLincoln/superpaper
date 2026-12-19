@@ -39,6 +39,25 @@ def shift_perspective(coeffs: Sequence[float], left: int, top: int) -> list[floa
     return [a / w, b / w, (c + a * left + b * top) / w, d / w, e / w, (f + d * left + e * top) / w, g / w, h / w]
 
 
+def most_common_edge_color(img: Image.Image) -> tuple[int, int, int]:
+    """The most common pixel colour along the outer edge of the RGB ``img``."""
+    width, height = img.size
+    strip = Image.new("RGB", (2 * width + 2 * height, 1))
+    strip.paste(img.crop((0, 0, width, 1)), (0, 0))
+    strip.paste(img.crop((0, height - 1, width, height)), (width, 0))
+    strip.paste(img.crop((0, 0, 1, height)).transpose(Image.Transpose.ROTATE_90), (2 * width, 0))
+    strip.paste(img.crop((width - 1, 0, width, height)).transpose(Image.Transpose.ROTATE_90), (2 * width + height, 0))
+    colors = strip.getcolors(maxcolors=strip.width) or []
+    return max(colors, key=lambda counted: counted[0])[1]
+
+
+def center_on_edge_color(img: Image.Image, res: tuple[int, int]) -> Image.Image:
+    """``img`` at its own size in the middle of a ``res`` canvas of its most common edge colour."""
+    canvas = Image.new("RGB", res, most_common_edge_color(img))
+    canvas.paste(img, ((res[0] - img.width) // 2, (res[1] - img.height) // 2))
+    return canvas
+
+
 def resize_to_fill(
     img: Image.Image,
     res: tuple[int, int],
@@ -46,17 +65,25 @@ def resize_to_fill(
     offset: tuple[float, float] = (0.0, 0.0),
     resample: Image.Resampling = Image.Resampling.LANCZOS,
     reducing_gap: float | None = None,
+    *,
+    center_small: bool = False,
 ) -> Image.Image:
     """Scale the RGB ``img`` to cover ``res`` without letterboxing, then cut out a ``res`` window.
 
     ``zoom`` (>= 1) scales further in. ``offset`` is (x, y) in [-1, 1]: 0 centres the window,
     -1 aligns it to the left/top edge and +1 to the right/bottom. ``resample`` and
     ``reducing_gap`` are Pillow's resize arguments of those names.
+
+    With ``center_small``, an image that isn't larger than ``res`` (and isn't zoomed) keeps
+    its size and sits in the middle of a canvas of its most common edge colour instead.
     """
     offset_x, offset_y = offset
     image_size = img.size
     if image_size == res and zoom == 1.0 and offset_x == 0.0 and offset_y == 0.0:
         return img
+
+    if center_small and zoom == 1.0 and image_size[0] <= res[0] and image_size[1] <= res[1]:
+        return center_on_edge_color(img, res)
 
     cover_multiplier = max(res[0] / image_size[0], res[1] / image_size[1])
     resize_multiplier = cover_multiplier * zoom
@@ -75,14 +102,21 @@ def resize_to_fill(
 
 
 def simple(
-    source: str | Path, layout: Layout, *, zoom: float = 1.0, pan: tuple[float, float] = (0.0, 0.0)
+    source: str | Path,
+    layout: Layout,
+    *,
+    zoom: float = 1.0,
+    pan: tuple[float, float] = (0.0, 0.0),
+    center_small: bool = False,
 ) -> Image.Image:
     """Span one image over the whole desktop, with no corrections.
 
     The image is resized to fill the bounding box of the displays, so this works for any
     arrangement of them. ``zoom`` and ``pan`` place the image as resize_to_fill describes.
     """
-    return resize_to_fill(open_source_image(source), layout.desktop_size(), zoom=zoom, offset=pan)
+    return resize_to_fill(
+        open_source_image(source), layout.desktop_size(), zoom=zoom, offset=pan, center_small=center_small
+    )
 
 
 def _to_group_coordinates(group_crops: list[list[Crop]]) -> list[list[Crop]]:
@@ -105,6 +139,7 @@ def advanced(
     perspective: persp.Perspective | None = None,
     zoom: float = 1.0,
     pan: tuple[float, float] = (0.0, 0.0),
+    center_small: bool = False,
 ) -> Image.Image:
     """Span images so that they line up physically across displays of different pixel
     densities, with bezels and ``manual_offsets`` (each display's, in pixels) accounted for.
@@ -136,7 +171,7 @@ def advanced(
             )
             canvas_tuple_proj = canvas_size(proj_plane_crops)
             logger.info("Back-projected canvas size: %s", canvas_tuple_proj)
-            img_workingsize = resize_to_fill(img, canvas_tuple_proj, zoom=zoom, offset=pan)
+            img_workingsize = resize_to_fill(img, canvas_tuple_proj, zoom=zoom, offset=pan, center_small=center_small)
 
             def persp_display(item):
                 coeffs, ppin_crop, res = item
@@ -157,7 +192,7 @@ def advanced(
             # The canvas includes the outer bezels so the result matches the preview (issue
             # #156); the per-display crops stay resolution-sized.
             canvas_tuple_eff = canvas_size_with_bezels(grp_crops, grp_bez)
-            img_workingsize = resize_to_fill(img, canvas_tuple_eff, zoom=zoom, offset=pan)
+            img_workingsize = resize_to_fill(img, canvas_tuple_eff, zoom=zoom, offset=pan, center_small=center_small)
 
             def crop_display(item):
                 crop_tup, res = item
@@ -174,7 +209,12 @@ def advanced(
 
 
 def multi(
-    sources: Sequence[str | Path], layout: Layout, *, zoom: float = 1.0, pan: tuple[float, float] = (0.0, 0.0)
+    sources: Sequence[str | Path],
+    layout: Layout,
+    *,
+    zoom: float = 1.0,
+    pan: tuple[float, float] = (0.0, 0.0),
+    center_small: bool = False,
 ) -> Image.Image:
     """Show a different image on each display: ``sources`` has one per display.
 
@@ -184,7 +224,9 @@ def multi(
     offsets = layout.digital_offsets()
     combined_image = Image.new("RGB", layout.desktop_size(), color=0)
     fitted = _map_threaded(
-        lambda item: resize_to_fill(open_source_image(item[0]), item[1], zoom=zoom, offset=pan),
+        lambda item: resize_to_fill(
+            open_source_image(item[0]), item[1], zoom=zoom, offset=pan, center_small=center_small
+        ),
         zip(sources, resolutions, strict=True),
     )
     for image, offset in zip(fitted, offsets, strict=True):

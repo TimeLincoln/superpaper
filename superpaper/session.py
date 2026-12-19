@@ -76,6 +76,7 @@ class Session:
         on_skipped: Callable[[list[str]], None],
         on_running_change: Callable[[], None],
         set_command: Callable[[], str] = lambda: "",
+        center_small: Callable[[], bool] = lambda: False,
         clock: Callable[[], float] = time.monotonic,
     ):
         self._paths = paths
@@ -84,6 +85,7 @@ class Session:
         self._on_skipped = on_skipped
         self._on_running_change = on_running_change
         self._set_command = set_command
+        self._center_small = center_small
         self._clock = clock
         self._requests: queue.SimpleQueue[Callable[[], None] | _Next | None] = queue.SimpleQueue()
         self._closed = False
@@ -197,6 +199,7 @@ class Session:
                     desktop=self._desktop,
                     layout=layout if layout is not None else self._layout,
                     set_command=self._set_command(),
+                    center_small=self._center_small(),
                     running=self._running.profile.name if self._running is not None else None,
                 )
             finally:
@@ -271,7 +274,14 @@ class Session:
         self._paused = False
         self._on_running_change()
         logger.info("Running profile: %s", stored.profile.name)
-        if show_again(stored, self._paths, desktop=self._desktop, layout=self._layout, set_command=self._set_command()):
+        if show_again(
+            stored,
+            self._paths,
+            desktop=self._desktop,
+            layout=self._layout,
+            set_command=self._set_command(),
+            center_small=self._center_small(),
+        ):
             self._arm()
         else:
             self._change(steps=0)
@@ -335,6 +345,7 @@ class Session:
             desktop=self._desktop,
             layout=self._layout,
             set_command=self._set_command(),
+            center_small=self._center_small(),
             profile_id=stored.profile_id,
             running=stored.profile.name,
         )
