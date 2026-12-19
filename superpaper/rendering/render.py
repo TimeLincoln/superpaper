@@ -9,18 +9,19 @@ from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from PIL import Image
+import numpy as np
+import pyvips
 
 import superpaper.geometry.perspective as persp
 from superpaper.geometry.canvas import Crop, Point, canvas_size, canvas_size_with_bezels
 from superpaper.geometry.displays import Layout
-from superpaper.rendering.source_image import open_source_image
+from superpaper.rendering.source_image import open_source_image, to_rgb
 
 logger = logging.getLogger(__name__)
 
 
 def _map_threaded[T, R](func: Callable[[T], R], items: Iterable[T]) -> list[R]:
-    """``func`` over ``items`` in a thread pool, in order (Pillow releases the GIL while it works)."""
+    """``func`` over ``items`` in a thread pool, in order (libvips releases the GIL while it works)."""
     items = list(items)
     if len(items) < 2:
         return [func(item) for item in items]
@@ -39,47 +40,91 @@ def shift_perspective(coeffs: Sequence[float], left: int, top: int) -> list[floa
     return [a / w, b / w, (c + a * left + b * top) / w, d / w, e / w, (f + d * left + e * top) / w, g / w, h / w]
 
 
-def most_common_edge_color(img: Image.Image) -> tuple[int, int, int]:
+def new_canvas(size: tuple[int, int], color: tuple[int, int, int] = (0, 0, 0)) -> pyvips.Image:
+    """A new 8-bit sRGB image of ``size`` filled with ``color``."""
+    return (
+        pyvips.Image.black(size[0], size[1], bands=3)
+        .new_from_image(list(color))
+        .copy(interpretation="srgb")
+        .cast("uchar")
+    )
+
+
+def crop_image(img: pyvips.Image, box: Crop) -> pyvips.Image:
+    """The ``box`` (left, top, right, bottom) of ``img``; what lies outside the image is black."""
+    left, top, right, bottom = (round(edge) for edge in box)
+    if left >= 0 and top >= 0 and right <= img.width and bottom <= img.height:
+        return img.extract_area(left, top, right - left, bottom - top)
+    return img.embed(-left, -top, right - left, bottom - top, extend="black")
+
+
+def resize_exact(img: pyvips.Image, res: tuple[int, int], kernel: str = "lanczos3") -> pyvips.Image:
+    """``img`` scaled to exactly ``res``."""
+    if (img.width, img.height) == tuple(res):
+        return img
+    out = img.resize(res[0] / img.width, vscale=res[1] / img.height, kernel=kernel)
+    if (out.width, out.height) != tuple(res):  # libvips rounds the size of the result itself
+        out = crop_image(out, (0, 0, res[0], res[1]))
+    return out
+
+
+def most_common_edge_color(img: pyvips.Image) -> tuple[int, int, int]:
     """The most common pixel colour along the outer edge of the RGB ``img``."""
-    width, height = img.size
-    strip = Image.new("RGB", (2 * width + 2 * height, 1))
-    strip.paste(img.crop((0, 0, width, 1)), (0, 0))
-    strip.paste(img.crop((0, height - 1, width, height)), (width, 0))
-    strip.paste(img.crop((0, 0, 1, height)).transpose(Image.Transpose.ROTATE_90), (2 * width, 0))
-    strip.paste(img.crop((width - 1, 0, width, height)).transpose(Image.Transpose.ROTATE_90), (2 * width + height, 0))
-    colors = strip.getcolors(maxcolors=strip.width) or []
-    return max(colors, key=lambda counted: counted[0])[1]
+    width, height = img.width, img.height
+    edges = (
+        img.extract_area(0, 0, width, 1),
+        img.extract_area(0, height - 1, width, 1),
+        img.extract_area(0, 0, 1, height),
+        img.extract_area(width - 1, 0, 1, height),
+    )
+    pixels = np.concatenate([np.frombuffer(edge.write_to_memory(), dtype=np.uint8).reshape(-1, 3) for edge in edges])
+    packed = pixels[:, 0].astype(np.uint32) << 16 | pixels[:, 1].astype(np.uint32) << 8 | pixels[:, 2].astype(np.uint32)
+    values, counts = np.unique(packed, return_counts=True)
+    top = int(values[counts.argmax()])
+    return (top >> 16 & 255, top >> 8 & 255, top & 255)
 
 
-def center_on_edge_color(img: Image.Image, res: tuple[int, int]) -> Image.Image:
+def center_on_edge_color(img: pyvips.Image, res: tuple[int, int]) -> pyvips.Image:
     """``img`` at its own size in the middle of a ``res`` canvas of its most common edge colour."""
-    canvas = Image.new("RGB", res, most_common_edge_color(img))
-    canvas.paste(img, ((res[0] - img.width) // 2, (res[1] - img.height) // 2))
-    return canvas
+    canvas = new_canvas(res, most_common_edge_color(img))
+    return canvas.insert(img, (res[0] - img.width) // 2, (res[1] - img.height) // 2)
+
+
+def perspective_transform(img: pyvips.Image, out_size: tuple[int, int], coeffs: Sequence[float]) -> pyvips.Image:
+    """The ``out_size`` image whose pixel (x, y) is ``img`` sampled bicubically at
+    ((a x + b y + c) / (g x + h y + 1), (d x + e y + f) / (g x + h y + 1)), for ``coeffs``
+    (a, b, c, d, e, f, g, h); what falls outside ``img`` is black."""
+    a, b, c, d, e, f, g, h = coeffs
+    xyz = pyvips.Image.xyz(out_size[0], out_size[1])
+    # The mapping is for pixel centres (x + 0.5, y + 0.5); libvips has its centres on integers.
+    x = xyz.extract_band(0) + 0.5
+    y = xyz.extract_band(1) + 0.5
+    denominator = x * g + y * h + 1
+    index = ((x * a + y * b + c) / denominator - 0.5).bandjoin((x * d + y * e + f) / denominator - 0.5)
+    return img.mapim(index, interpolate=pyvips.Interpolate.new("bicubic"), background=[0, 0, 0])
 
 
 def resize_to_fill(
-    img: Image.Image,
+    img: pyvips.Image,
     res: tuple[int, int],
     zoom: float = 1.0,
     offset: tuple[float, float] = (0.0, 0.0),
-    resample: Image.Resampling = Image.Resampling.LANCZOS,
-    reducing_gap: float | None = None,
+    kernel: str = "lanczos3",
     *,
     center_small: bool = False,
-) -> Image.Image:
+) -> pyvips.Image:
     """Scale the RGB ``img`` to cover ``res`` without letterboxing, then cut out a ``res`` window.
 
     ``zoom`` (>= 1) scales further in. ``offset`` is (x, y) in [-1, 1]: 0 centres the window,
-    -1 aligns it to the left/top edge and +1 to the right/bottom. ``resample`` and
-    ``reducing_gap`` are Pillow's resize arguments of those names.
+    -1 aligns it to the left/top edge and +1 to the right/bottom. ``kernel`` is the libvips
+    resize kernel.
 
     With ``center_small``, an image that isn't larger than ``res`` (and isn't zoomed) keeps
     its size and sits in the middle of a canvas of its most common edge colour instead.
     """
     offset_x, offset_y = offset
-    image_size = img.size
-    if image_size == res and zoom == 1.0 and offset_x == 0.0 and offset_y == 0.0:
+    image_size = (img.width, img.height)
+    if image_size == tuple(res) and zoom == 1.0 and offset_x == 0.0 and offset_y == 0.0:
         return img
 
     if center_small and zoom == 1.0 and image_size[0] <= res[0] and image_size[1] <= res[1]:
@@ -92,13 +137,13 @@ def resize_to_fill(
         max(round(resize_multiplier * image_size[0]), res[0]),
         max(round(resize_multiplier * image_size[1]), res[1]),
     )
-    img = img.resize(new_size, resample=resample, reducing_gap=reducing_gap)
+    img = resize_exact(img, new_size, kernel)
 
     extra_width = new_size[0] - res[0]
     extra_height = new_size[1] - res[1]
     left = min(max(round(extra_width / 2 * (1 + offset_x)), 0), extra_width)
     top = min(max(round(extra_height / 2 * (1 + offset_y)), 0), extra_height)
-    return img.crop((left, top, left + res[0], top + res[1]))
+    return crop_image(img, (left, top, left + res[0], top + res[1]))
 
 
 def simple(
@@ -108,7 +153,7 @@ def simple(
     zoom: float = 1.0,
     pan: tuple[float, float] = (0.0, 0.0),
     center_small: bool = False,
-) -> Image.Image:
+) -> pyvips.Image:
     """Span one image over the whole desktop, with no corrections.
 
     The image is resized to fill the bounding box of the displays, so this works for any
@@ -140,7 +185,7 @@ def advanced(
     zoom: float = 1.0,
     pan: tuple[float, float] = (0.0, 0.0),
     center_small: bool = False,
-) -> Image.Image:
+) -> pyvips.Image:
     """Span images so that they line up physically across displays of different pixel
     densities, with bezels and ``manual_offsets`` (each display's, in pixels) accounted for.
 
@@ -160,7 +205,7 @@ def advanced(
     bezels_px = layout.ppi_norm_bezels()
     grp_bezels = [[bezels_px[index] for index in grp] for grp in spangroups]
 
-    combined_image = Image.new("RGB", layout.desktop_size(), color=0)
+    combined_image = new_canvas(layout.desktop_size())
     for source, grp, grp_crops, grp_res_arr, grp_bez in zip(
         sources, spangroups, grp_crop_tuples, grp_res_array, grp_bezels, strict=True
     ):
@@ -176,18 +221,15 @@ def advanced(
             def persp_display(item):
                 coeffs, ppin_crop, res = item
                 left, top, right, bottom = (round(edge) for edge in ppin_crop)
-                persp_crop = img_workingsize.transform(
-                    (right - left, bottom - top),
-                    Image.Transform.PERSPECTIVE,
-                    shift_perspective(coeffs, left, top),
-                    Image.Resampling.BICUBIC,
+                persp_crop = perspective_transform(
+                    img_workingsize, (right - left, bottom - top), shift_perspective(coeffs, left, top)
                 )
-                return persp_crop.resize(res, resample=Image.Resampling.LANCZOS)
+                return resize_exact(persp_crop, res)
 
             for display, crop_img in zip(
                 grp, _map_threaded(persp_display, zip(persp_coeffs, grp_crops, grp_res_arr, strict=True)), strict=True
             ):
-                combined_image.paste(crop_img, offsets[display])
+                combined_image = combined_image.insert(crop_img, *offsets[display])
         else:
             # The canvas includes the outer bezels so the result matches the preview (issue
             # #156); the per-display crops stay resolution-sized.
@@ -196,15 +238,12 @@ def advanced(
 
             def crop_display(item):
                 crop_tup, res = item
-                crop_img = img_workingsize.crop(crop_tup)
-                if crop_img.size != res:
-                    crop_img = crop_img.resize(res, resample=Image.Resampling.LANCZOS)
-                return crop_img
+                return resize_exact(crop_image(img_workingsize, crop_tup), res)
 
             for display, crop_img in zip(
                 grp, _map_threaded(crop_display, zip(grp_crops, grp_res_arr, strict=True)), strict=True
             ):
-                combined_image.paste(crop_img, offsets[display])
+                combined_image = combined_image.insert(crop_img, *offsets[display])
     return combined_image
 
 
@@ -215,14 +254,14 @@ def multi(
     zoom: float = 1.0,
     pan: tuple[float, float] = (0.0, 0.0),
     center_small: bool = False,
-) -> Image.Image:
+) -> pyvips.Image:
     """Show a different image on each display: ``sources`` has one per display.
 
     Each image fills its display, and the gaps between displays stay black.
     """
     resolutions = layout.resolutions()
     offsets = layout.digital_offsets()
-    combined_image = Image.new("RGB", layout.desktop_size(), color=0)
+    combined_image = new_canvas(layout.desktop_size())
     fitted = _map_threaded(
         lambda item: resize_to_fill(
             open_source_image(item[0]), item[1], zoom=zoom, offset=pan, center_small=center_small
@@ -230,5 +269,5 @@ def multi(
         zip(sources, resolutions, strict=True),
     )
     for image, offset in zip(fitted, offsets, strict=True):
-        combined_image.paste(image, offset)
+        combined_image = combined_image.insert(image, *offset)
     return combined_image

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from itertools import count
 from typing import Any, assert_never
 
-from PIL import Image
+import pyvips
 
 from superpaper.desktop.tray_menu import Check, Item, MenuEntry, Notice, Separator, Submenu
 
@@ -52,18 +52,22 @@ def sni_supported() -> bool:
 def _load_icon_pixmap(path: str) -> list[tuple[int, int, Any]]:
     """The PNG at ``path`` as a one-entry SNI IconPixmap (width, height, big-endian ARGB32); empty if unreadable."""
     try:
-        with Image.open(path) as img:
-            rgba = img.convert("RGBA")
-    except (OSError, ValueError) as error:
+        img = pyvips.Image.new_from_file(path, revalidate=True)
+        if img.interpretation not in ("srgb", "rgb") or img.bands < 3:
+            img = img.colourspace("srgb")
+        if not img.hasalpha():
+            img = img.bandjoin(255)
+        rgba = img.cast("uchar")
+        raw = rgba.write_to_memory()
+    except (OSError, ValueError, pyvips.Error) as error:
         logger.info("Failed to load the icon %s: %s", path, error)
         return []
-    raw = rgba.tobytes("raw", "RGBA")
     argb = bytearray(len(raw))
     argb[0::4] = raw[3::4]
     argb[1::4] = raw[0::4]
     argb[2::4] = raw[1::4]
     argb[3::4] = raw[2::4]
-    return [(*rgba.size, dbus.ByteArray(bytes(argb)))]
+    return [(rgba.width, rgba.height, dbus.ByteArray(bytes(argb)))]
 
 
 def _variant(key: str, value: str | int | bool) -> Any:

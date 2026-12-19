@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pyvips
+
 import superpaper.rendering.render as render
 from superpaper.desktop.backend import Desktop
 from superpaper.desktop.process import Result
@@ -22,8 +24,6 @@ from superpaper.rendering import render_cache
 from superpaper.rendering.source_image import SourceImageError
 
 if TYPE_CHECKING:
-    from PIL import Image
-
     from superpaper.geometry.displays import Layout
     from superpaper.profiles.profile_store import StoredProfile
 
@@ -68,7 +68,7 @@ def show(
         output = render_cache.save(
             slot, image, extension=desktop.render_extension(), signature=render_signature(layout, files, center_small)
         )
-    except OSError as error:
+    except (OSError, pyvips.Error) as error:
         return _skipped(f"The wallpaper could not be saved: {error}")
     result = set_wallpaper(desktop, output, files, layout=layout, paths=paths, set_command=set_command, running=running)
     if not result.ok:
@@ -83,7 +83,7 @@ def _skipped(problem: str) -> str:
     return problem
 
 
-def _render(profile: Profile, files: Sequence[str], layout: Layout, center_small: bool) -> Image.Image | None:
+def _render(profile: Profile, files: Sequence[str], layout: Layout, center_small: bool) -> pyvips.Image | None:
     """Compose ``profile``'s desktop image from ``files``; None if they don't fit its span
     mode and the displays."""
     resolutions = layout.resolutions()

@@ -8,7 +8,6 @@ align test, the command line) is a draft, kept the same way in preview/ as draft
 and draft-b.png. Files are found by their exact names, never by a prefix.
 """
 
-import io
 import logging
 import os
 import re
@@ -17,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PIL import Image
+import pyvips
 
 from superpaper.files import write_atomically
 
@@ -74,7 +73,7 @@ def draft_slot(cache_dir: Path) -> Slot:
     return Slot(cache_dir / _DRAFTS, "draft")
 
 
-def save(slot: Slot, image: Image.Image, *, extension: str, signature: str) -> Path:
+def save(slot: Slot, image: pyvips.Image, *, extension: str, signature: str) -> Path:
     """Write ``image`` as the slot's next render, as a ``jpg`` or ``png`` file, in one step,
     and return its path. ``signature`` is kept beside it, to tell later what it was made from.
 
@@ -93,12 +92,12 @@ def cut_pieces(image: Path, layout: Layout) -> list[Path]:
     """Cut the render ``image`` into one image per display of ``layout``, kept beside it,
     in the layout's display order."""
     pieces = []
-    with Image.open(image) as desktop:
-        for index, (res, offset) in enumerate(zip(layout.resolutions(), layout.digital_offsets(), strict=True)):
-            piece = desktop.crop((offset[0], offset[1], offset[0] + res[0], offset[1] + res[1]))
-            path = image.with_name(f"{image.stem}-crop-{index}.png")
-            write_atomically(path, _encode(piece, "PNG"))
-            pieces.append(path)
+    desktop = pyvips.Image.new_from_file(str(image), revalidate=True)
+    for index, (res, offset) in enumerate(zip(layout.resolutions(), layout.digital_offsets(), strict=True)):
+        piece = desktop.extract_area(offset[0], offset[1], res[0], res[1])
+        path = image.with_name(f"{image.stem}-crop-{index}.png")
+        write_atomically(path, _encode(piece, "PNG"))
+        pieces.append(path)
     return pieces
 
 
@@ -181,11 +180,10 @@ def _read_signature(image: Path) -> str | None:
         return None
 
 
-def _encode(image: Image.Image, image_format: str) -> bytes:
-    buffer = io.BytesIO()
-    # The quality applies to JPEG only; PNG is written uncompressed (compress_level only applies to PNG).
-    image.save(buffer, format=image_format, quality=95, compress_level=0)
-    return buffer.getvalue()
+def _encode(image: pyvips.Image, image_format: str) -> bytes:
+    if image_format == "JPEG":
+        return image.write_to_buffer(".jpg", Q=95)
+    return image.write_to_buffer(".png", compression=0)  # uncompressed: the pixels are the same, writing is faster
 
 
 def _remove(path: Path) -> bool:

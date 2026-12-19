@@ -16,7 +16,7 @@ cd superpaper-next
 uv sync --group dev --extra gui
 ```
 
-Runtime dependencies (Pillow, screeninfo, numpy, and PyObjC's Cocoa and Quartz
+Runtime dependencies (pyvips, screeninfo, numpy, and PyObjC's Cocoa and Quartz
 frameworks on macOS) come from `pyproject.toml`; there is no separate requirements
 file. The `gui` extra pulls in wxPython, which installs from PyPI on macOS.
 

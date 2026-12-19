@@ -17,9 +17,9 @@ def source_icon(path, size):
     thumbnail = source_icon_image(path, size)
     if thumbnail is None:
         return wx.ArtProvider.GetBitmap(wx.ART_MISSING_IMAGE, wx.ART_TOOLBAR, wx.Size(*size))
-    width, height = thumbnail.size
+    width, height = thumbnail.width, thumbnail.height
     image = wx.Image(width, height)
-    image.SetData(thumbnail.tobytes())
+    image.SetData(thumbnail.write_to_memory())
     pos = (round((size[0] - width) / 2), round((size[1] - height) / 2))
     return image.Resize(wx.Size(*size), wx.Point(pos)).ConvertToBitmap()
 

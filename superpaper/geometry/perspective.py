@@ -131,7 +131,7 @@ def get_backprojected_display_system(
     projecting the display corners back onto the initial common plane which
     represents the image plane. This produces stretched quadrilaterals that
     are used to compute the perspective correction coefficients that are used
-    with Pillow to perform the perspective transformation on the source image.
+    with pyvips to perform the perspective transformation on the source image.
     """
     sizes = [(crp[2] - crp[0], crp[3] - crp[1]) for crp in crops]
     central_disp = perspective.central_display

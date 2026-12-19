@@ -2,7 +2,9 @@ import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
+import pyvips
 import pytest
+from PIL import Image
 
 from superpaper.paths import AppPaths
 
@@ -67,7 +69,20 @@ EQUAL_DISPLAYS = [monitor(0, 0, 1920, 1080, 527, 296, "A"), monitor(1920, 0, 192
 TINY_DISPLAYS = [monitor(0, 0, 2, 2, 10, 10), monitor(3, 1, 2, 2, 10, 10)]
 
 
+def to_pil(image):
+    """A pyvips RGB image as a Pillow image, to inspect pixels."""
+    if not hasattr(image, "write_to_memory"):
+        return image
+    return Image.frombytes("RGB", (image.width, image.height), image.write_to_memory())
+
+
+def from_pil(image):
+    """A Pillow RGB image as a pyvips image."""
+    return pyvips.Image.new_from_memory(image.tobytes(), image.width, image.height, 3, "uchar")
+
+
 def pixels(image):
+    image = to_pil(image)
     return [image.getpixel((x, y)) for y in range(image.height) for x in range(image.width)]
 
 

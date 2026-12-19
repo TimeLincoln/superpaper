@@ -4,7 +4,7 @@ import logging
 from typing import Literal, assert_never, overload
 
 import wx  # ty:ignore[unresolved-import]
-from PIL import Image, ImageEnhance
+import pyvips
 
 from superpaper.geometry import canvas
 from superpaper.profiles.profile_file import SpanMode
@@ -308,13 +308,12 @@ class WallpaperPreviewPanel(wx.Panel):
     def resize_and_bitmap(self, fname, size, enhance_color=False):
         """Take filename of an image and resize and crop it to size."""
         try:
-            pil = resize_to_fill(
+            vimg = resize_to_fill(
                 open_preview_image(fname),
                 size,
                 zoom=self.zoom,
                 offset=self.offset,
-                resample=Image.Resampling.HAMMING,
-                reducing_gap=1.5,
+                kernel="linear",
             )
         except SourceImageError as error:  # unreadable, truncated, too large, or no longer there
             logger.info("Cannot preview image '%s': %s", fname, error)
@@ -322,15 +321,15 @@ class WallpaperPreviewPanel(wx.Panel):
             if enhance_color:
                 return (black_bmp, black_bmp)
             return black_bmp
-        img = wx.Image(pil.size[0], pil.size[1])
-        img.SetData(pil.convert("RGB").tobytes())
+        img = wx.Image(vimg.width, vimg.height)
+        img.SetData(vimg.write_to_memory())
         if enhance_color:
-            converter = ImageEnhance.Color(pil)
-            pilenh_bw = converter.enhance(0.25)
-            brightns = ImageEnhance.Brightness(pilenh_bw)
-            pilenh = brightns.enhance(0.45)
-            imgenh = wx.Image(pil.size[0], pil.size[1])
-            imgenh.SetData(pilenh.convert("RGB").tobytes())
+            # Colour at 25%: a quarter of the colour, the rest the grey of the pixel; then 45% brightness.
+            luma = vimg.recomb([[0.299, 0.587, 0.114]])
+            gray = luma.bandjoin([luma, luma])
+            dimmed = ((gray + (vimg.cast("float") - gray) * 0.25) * 0.45).cast("uchar")
+            imgenh = wx.Image(vimg.width, vimg.height)
+            imgenh.SetData(dimmed.write_to_memory())
             return (img.ConvertToBitmap(), imgenh.ConvertToBitmap())
         return img.ConvertToBitmap()
 

@@ -24,7 +24,7 @@ classifiers = [
 ]
 # xcffib and xpybutil: system_hotkey imports them on Linux but does not declare them.
 dependencies = [
-    "Pillow>=12.2.0",
+    "pyvips[binary]>=3.0.0",
     "screeninfo>=0.8.1",
     "numpy>=2.5.0",
     "system_hotkey310>=1.0.5 ; sys_platform != 'darwin'",
@@ -68,6 +68,7 @@ dev = [
     "ty>=0.0.58",
     "pre-commit>=4.6.0",
     "pytest>=9.0.2",
+    "Pillow>=12.2.0",  # the tests build and compare images with it
     "pytest-cov>=7.1.0",
 ]
 build = [

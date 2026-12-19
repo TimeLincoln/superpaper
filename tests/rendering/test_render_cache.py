@@ -5,7 +5,7 @@ import os
 from PIL import Image
 
 from superpaper.rendering import render_cache
-from tests.conftest import TINY_DISPLAYS, pixels
+from tests.conftest import TINY_DISPLAYS, from_pil, pixels
 
 
 def profile_slot(cache, name):
@@ -27,7 +27,7 @@ def touch(directory, *filenames, modified=None):
 
 def test_renders_take_turns_so_the_one_on_screen_is_never_rewritten(tmp_path):
     work = profile_slot(tmp_path, "work")
-    image = Image.new("RGB", (5, 3), (10, 20, 30))
+    image = from_pil(Image.new("RGB", (5, 3), (10, 20, 30)))
 
     first = render_cache.save(work, image, extension="png", signature="s")
     second = render_cache.save(work, image, extension="png", signature="s")
@@ -43,7 +43,7 @@ def test_renders_take_turns_so_the_one_on_screen_is_never_rewritten(tmp_path):
 
 
 def test_renders_are_saved_with_the_given_extension(tmp_path):
-    saved = render_cache.save(profile_slot(tmp_path, "work"), Image.new("RGB", (5, 3)), extension="jpg", signature="s")
+    saved = render_cache.save(profile_slot(tmp_path, "work"), from_pil(Image.new("RGB", (5, 3))), extension="jpg", signature="s")
 
     assert saved.name == "work-a.jpg"
     with Image.open(saved) as image:
@@ -52,7 +52,7 @@ def test_renders_are_saved_with_the_given_extension(tmp_path):
 
 def test_drafts_are_kept_apart_from_the_profiles(tmp_path):
     saved = render_cache.save(
-        render_cache.draft_slot(tmp_path), Image.new("RGB", (5, 3)), extension="png", signature="s"
+        render_cache.draft_slot(tmp_path), from_pil(Image.new("RGB", (5, 3))), extension="png", signature="s"
     )
 
     assert saved == tmp_path / "preview" / "draft-a.png"
@@ -109,7 +109,7 @@ def test_the_next_render_replaces_the_older_one(tmp_path):
     touch(tmp_path, "work-a.png", modified=2_000_000_000)
     touch(tmp_path, "work-b.png", modified=1_000_000_000)
 
-    saved = render_cache.save(profile_slot(tmp_path, "work"), Image.new("RGB", (1, 1)), extension="png", signature="s")
+    saved = render_cache.save(profile_slot(tmp_path, "work"), from_pil(Image.new("RGB", (1, 1))), extension="png", signature="s")
 
     assert saved.name == "work-b.png"
 
