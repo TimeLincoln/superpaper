@@ -5,7 +5,8 @@ superpaper.desktop shows it.
 """
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image
@@ -16,6 +17,15 @@ from superpaper.geometry.displays import Layout
 from superpaper.rendering.source_image import open_source_image
 
 logger = logging.getLogger(__name__)
+
+
+def _map_threaded[T, R](func: Callable[[T], R], items: Iterable[T]) -> list[R]:
+    """``func`` over ``items`` in a thread pool, in order (Pillow releases the GIL while it works)."""
+    items = list(items)
+    if len(items) < 2:
+        return [func(item) for item in items]
+    with ThreadPoolExecutor(max_workers=len(items)) as pool:
+        return list(pool.map(func, items))
 
 
 def shift_perspective(coeffs: Sequence[float], left: int, top: int) -> list[float]:
@@ -127,7 +137,9 @@ def advanced(
             canvas_tuple_proj = canvas_size(proj_plane_crops)
             logger.info("Back-projected canvas size: %s", canvas_tuple_proj)
             img_workingsize = resize_to_fill(img, canvas_tuple_proj, zoom=zoom, offset=pan)
-            for coeffs, ppin_crop, display, res in zip(persp_coeffs, grp_crops, grp, grp_res_arr, strict=True):
+
+            def persp_display(item):
+                coeffs, ppin_crop, res = item
                 left, top, right, bottom = (round(edge) for edge in ppin_crop)
                 persp_crop = img_workingsize.transform(
                     (right - left, bottom - top),
@@ -135,17 +147,28 @@ def advanced(
                     shift_perspective(coeffs, left, top),
                     Image.Resampling.BICUBIC,
                 )
-                crop_img = persp_crop.resize(res, resample=Image.Resampling.LANCZOS)
+                return persp_crop.resize(res, resample=Image.Resampling.LANCZOS)
+
+            for display, crop_img in zip(
+                grp, _map_threaded(persp_display, zip(persp_coeffs, grp_crops, grp_res_arr, strict=True)), strict=True
+            ):
                 combined_image.paste(crop_img, offsets[display])
         else:
             # The canvas includes the outer bezels so the result matches the preview (issue
             # #156); the per-display crops stay resolution-sized.
             canvas_tuple_eff = canvas_size_with_bezels(grp_crops, grp_bez)
             img_workingsize = resize_to_fill(img, canvas_tuple_eff, zoom=zoom, offset=pan)
-            for crop_tup, display, res in zip(grp_crops, grp, grp_res_arr, strict=True):
+
+            def crop_display(item):
+                crop_tup, res = item
                 crop_img = img_workingsize.crop(crop_tup)
                 if crop_img.size != res:
                     crop_img = crop_img.resize(res, resample=Image.Resampling.LANCZOS)
+                return crop_img
+
+            for display, crop_img in zip(
+                grp, _map_threaded(crop_display, zip(grp_crops, grp_res_arr, strict=True)), strict=True
+            ):
                 combined_image.paste(crop_img, offsets[display])
     return combined_image
 
@@ -160,6 +183,10 @@ def multi(
     resolutions = layout.resolutions()
     offsets = layout.digital_offsets()
     combined_image = Image.new("RGB", layout.desktop_size(), color=0)
-    for source, res, offset in zip(sources, resolutions, offsets, strict=True):
-        combined_image.paste(resize_to_fill(open_source_image(source), res, zoom=zoom, offset=pan), offset)
+    fitted = _map_threaded(
+        lambda item: resize_to_fill(open_source_image(item[0]), item[1], zoom=zoom, offset=pan),
+        zip(sources, resolutions, strict=True),
+    )
+    for image, offset in zip(fitted, offsets, strict=True):
+        combined_image.paste(image, offset)
     return combined_image
