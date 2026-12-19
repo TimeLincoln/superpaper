@@ -12,6 +12,8 @@ Image.MAX_IMAGE_PIXELS = None
 MAX_PIXELS = 250_000_000
 """The largest image Superpaper opens, in pixels: about 750 MB once decoded."""
 
+_ORIENTATION_TAG = 0x0112
+
 PREVIEW_MAX_PIXELS = 4_000_000
 PREVIEW_CACHE_SIZE = 8
 _preview_cache: OrderedDict[tuple[str, int, int], Image.Image] = OrderedDict()
@@ -99,7 +101,9 @@ def _is_too_large(source: Image.Image) -> bool:
 
 
 def _upright_rgb(source: Image.Image) -> Image.Image:
-    upright = ImageOps.exif_transpose(source)
+    # exif_transpose copies the image even when there is nothing to turn.
+    needs_turning = source.getexif().get(_ORIENTATION_TAG, 1) not in (0, 1)
+    upright = ImageOps.exif_transpose(source) if needs_turning else source
     return upright if upright.mode == "RGB" else upright.convert("RGB")
 
 
