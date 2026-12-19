@@ -26,6 +26,7 @@ class Settings:
     browse_default_dir: str = ""
     show_help: bool = True
     warn_large_img: bool = True
+    center_small_img: bool = False
 
 
 def first_run_settings(*, hotkeys_by_default: bool) -> Settings:
@@ -64,6 +65,8 @@ def read_settings(path: Path, *, hotkeys_by_default: bool) -> Settings:
                 settings = replace(settings, show_help=value.lower() != "false")
             case "warn_large_img":
                 settings = replace(settings, warn_large_img=value.lower() != "false")
+            case "center_small_img":
+                settings = replace(settings, center_small_img=value.lower() == "true")
             case _:
                 pass  # blank lines, and settings of other versions
     return settings
@@ -84,6 +87,7 @@ def write_settings(path: Path, settings: Settings) -> None:
         f"set_command={settings.set_command}",
         f"browse_default_dir={settings.browse_default_dir}",
         f"warn_large_img={_flag(settings.warn_large_img)}",
+        f"center_small_img={_flag(settings.center_small_img)}",
     ]
     write_atomically(path, "\n".join(lines).encode(_encoding()))
 

@@ -123,6 +123,7 @@ def test_general_settings_round_trip_is_byte_stable(tmp_path):
         "show_help_at_start=false\n"
         "set_command=env FOO=bar setter --arg=a=b {image}\n"
         "browse_default_dir=/tmp/wallpapers\n"
-        "warn_large_img=false"
+        "warn_large_img=false\n"
+        "center_small_img=false"
     )
     assert settings_path.read_bytes() == expected.encode()

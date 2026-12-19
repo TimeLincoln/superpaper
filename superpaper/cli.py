@@ -285,10 +285,8 @@ def _set_images(request: SetImages, paths: AppPaths, desktop: Desktop) -> int:
     if request.debug:
         logger.info("Command line request: %s", request)
     ensure_dirs(paths)
-    set_command = (
-        request.set_command
-        or read_settings(paths.config / SETTINGS_FILE, hotkeys_by_default=desktop.hotkeys_by_default()).set_command
-    )
+    saved = read_settings(paths.config / SETTINGS_FILE, hotkeys_by_default=desktop.hotkeys_by_default())
+    set_command = request.set_command or saved.set_command
     layout = None
     if request.perspective:
         layout = _detect_displays(paths, desktop)
@@ -319,4 +317,7 @@ def _set_images(request: SetImages, paths: AppPaths, desktop: Desktop) -> int:
         offsets=request.offsets,
     )
     # What went wrong, if anything, is logged where it happened.
-    return 1 if show(profile, images, paths, desktop=desktop, layout=layout, set_command=set_command) is not None else 0
+    problem = show(
+        profile, images, paths, desktop=desktop, layout=layout, set_command=set_command, center_small=saved.center_small_img
+    )
+    return 1 if problem is not None else 0

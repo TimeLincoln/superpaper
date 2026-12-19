@@ -277,7 +277,7 @@ def test_setimages_dispatches_one_shot_render(monkeypatch, tmp_path, app_paths, 
         captured["detections"] = captured.get("detections", 0) + 1
         return LoadedLayout(layout, None)
 
-    def show(profile, images, paths, *, desktop, layout, set_command):
+    def show(profile, images, paths, *, desktop, layout, set_command, center_small):
         captured["render"] = (profile, images, paths, desktop, layout, set_command)
 
     monkeypatch.setattr(cli, "detect_layout_or_default", detect)
@@ -338,7 +338,7 @@ def test_advanced_cli_arguments_are_preserved(monkeypatch, tmp_path, app_paths, 
     monkeypatch.setattr(
         cli,
         "show",
-        lambda rendered_profile, images, paths, *, desktop, layout, set_command: captured.update(
+        lambda rendered_profile, images, paths, *, desktop, layout, set_command, center_small: captured.update(
             render=(rendered_profile, paths, layout, set_command)
         ),
     )

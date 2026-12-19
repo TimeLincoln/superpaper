@@ -96,7 +96,7 @@ class Runtime:
             clock=self.clock,
         )
 
-    def show(self, profile, files, paths, *, desktop, layout, set_command="", profile_id=None, running=None):
+    def show(self, profile, files, paths, *, desktop, layout, set_command="", profile_id=None, running=None, center_small=False):
         if self.hold is not None:
             self.holding.set()
             assert self.hold.wait(10)
@@ -111,7 +111,7 @@ class Runtime:
         )
         return self.problem
 
-    def show_again(self, stored, paths, *, desktop, layout, set_command=""):
+    def show_again(self, stored, paths, *, desktop, layout, set_command="", center_small=False):
         self.restored.append(stored.profile.name)
         return self.has_render
 
